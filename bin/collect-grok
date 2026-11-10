@@ -18,6 +18,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -31,6 +32,11 @@ from typing import Any
 AGENT_ID = "grok"
 AGENT_NAME = "Grok"
 AUTH_HELP = "Run `grok login` to restore authoritative usage."
+# Grok's access token lasts a few hours and the CLI renews it from its
+# refresh token whenever it starts, so a lapsed one is routine. Only a
+# refresh token past its 30 days is a sign-in to redo.
+PAUSED_HELP = "Grok's access token lapsed. Start Grok once to renew it; no new sign-in is needed."
+REFRESH_LIFETIME_SECONDS = 30 * 24 * 3600
 BILLING_HOST = "cli-chat-proxy.grok.com"
 BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
 USER_URL = "https://cli-chat-proxy.grok.com/v1/user?include=subscription"
@@ -514,17 +520,35 @@ def oauth_login(home: Path) -> dict[str, Any] | None:
     return best
 
 
-def token_expired(login: dict[str, Any]) -> bool:
+def token_expiry(login: dict[str, Any]) -> dt.datetime | None:
+    """When the saved access token runs out, or None when it does not say.
+    Grok writes nanoseconds; older Pythons only parse microseconds."""
     raw = str(login.get("expires_at") or "").strip()
     if not raw:
-        return False
+        return None
+    raw = re.sub(r"(\.\d{6})\d+", r"\1", raw.replace("Z", "+00:00"))
     try:
-        parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=dt.timezone.utc)
-        return parsed <= dt.datetime.now(dt.timezone.utc)
-    except Exception:
+        parsed = dt.datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed
+
+
+def token_expired(login: dict[str, Any]) -> bool:
+    expiry = token_expiry(login)
+    return expiry is not None and expiry <= dt.datetime.now(dt.timezone.utc)
+
+
+def token_renewable(login: dict[str, Any]) -> bool:
+    """A lapsed access token Grok can still renew by itself: it holds a
+    refresh token that is not past its lifetime."""
+    expiry = token_expiry(login)
+    if expiry is None or not str(login.get("refresh_token") or "").strip():
         return False
+    lapsed = (dt.datetime.now(dt.timezone.utc) - expiry).total_seconds()
+    return lapsed < REFRESH_LIFETIME_SECONDS
 
 
 def fetch_proxy_json(url: str, headers: dict[str, str]) -> dict[str, Any]:
@@ -660,9 +684,28 @@ def parse_billing(payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def window_open(entry: Any) -> bool:
+    """False once a kept window's reset time has passed: its percentage
+    describes an allowance that has since been renewed, so it says nothing
+    about the window running now."""
+    if not isinstance(entry, dict):
+        return False
+    raw = str(entry.get("resetsAt") or "").strip()
+    if not raw:
+        return True
+    try:
+        parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed > dt.datetime.now(dt.timezone.utc)
+
+
 def usable_cached_limits(cached: dict[str, Any]) -> list[dict[str, Any]]:
+    """Kept windows that are still running; one that has reset is dropped."""
     entries = cached.get("limits")
-    return entries if isinstance(entries, list) else []
+    return [entry for entry in entries if window_open(entry)] if isinstance(entries, list) else []
 
 
 def retry_after_seconds(headers: Any) -> int:
@@ -716,8 +759,12 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
         result["limits"] = fallback
         result["tierLabel"] = fallback_tier
         result["balance"] = fallback_balance
-        result["usageStatusText"] = "Sign-in expired"
-        result["authHelpText"] = AUTH_HELP
+        if token_renewable(login):
+            result["usageStatusText"] = "Limits paused"
+            result["authHelpText"] = PAUSED_HELP
+        else:
+            result["usageStatusText"] = "Sign-in expired"
+            result["authHelpText"] = AUTH_HELP
         return result
 
     token = str(login.get("key") or "").strip()

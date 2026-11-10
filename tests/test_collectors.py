@@ -224,6 +224,45 @@ class GrokTests(FakeHome):
         self.assertTrue(result["limitsAsOf"].startswith("20"))
         self.assertEqual(result["tierLabel"], "SuperGrok")
 
+    def test_a_kept_window_that_has_reset_is_not_shown(self):
+        """Weeks after the last answer the kept 15% belongs to a window that
+        ended long ago. Only windows still running are served from the cache."""
+        self.login(iso(-60))
+        fetched = round((time.time() - 15 * 86400) * 1000)
+        self.write(".cache/omarchy/agent-usage/grok-limits.json", {"fetchedAtMs": fetched, "tierLabel": "SuperGrok", "limits": [
+            {"label": "Weekly (7-day)", "title": "Weekly", "percent": 0.15, "resetsAt": iso(-14 * 86400)},
+            {"label": "Monthly", "title": "Monthly", "percent": 0.4, "resetsAt": iso(86400)},
+            {"label": "Chat", "title": "Chat", "percent": 0.1, "resetsAt": "not a time"}]})
+        result = grok.collect_limits(self.home / ".grok", False)
+        self.assertEqual([l["title"] for l in result["limits"]], ["Monthly", "Chat"])
+        self.write(".cache/omarchy/agent-usage/grok-limits.json", {"fetchedAtMs": fetched, "limits": [
+            {"label": "Weekly (7-day)", "title": "Weekly", "percent": 0.15, "resetsAt": iso(-14 * 86400)}]})
+        result = grok.collect_limits(self.home / ".grok", False)
+        self.assertEqual(result["limits"], [])
+        self.assertNotIn("limitsAsOf", result)
+
+    def test_a_lapsed_token_grok_can_renew_is_not_a_sign_in_to_redo(self):
+        """Grok renews its access token from the refresh token when it next
+        starts; telling the user to run `grok login` would be wrong."""
+        auth = {"auth_mode": "oidc", "key": "tok", "refresh_token": "r"}
+        self.write(".grok/auth.json", {"x": dict(auth, expires_at=iso(-3600))})
+        result = grok.collect_limits(self.home / ".grok", False)
+        self.assertEqual(result["usageStatusText"], "Limits paused")
+        self.assertEqual(result["authHelpText"], grok.PAUSED_HELP)
+        self.assertNotIn("retryAdvised", result)
+        # Past the refresh token's 30 days, or with none, it is a sign-in to redo.
+        self.write(".grok/auth.json", {"x": dict(auth, expires_at=iso(-31 * 86400))})
+        self.assertEqual(grok.collect_limits(self.home / ".grok", False)["usageStatusText"], "Sign-in expired")
+        self.write(".grok/auth.json", {"x": {"auth_mode": "oidc", "key": "tok", "expires_at": iso(-3600)}})
+        result = grok.collect_limits(self.home / ".grok", False)
+        self.assertEqual((result["usageStatusText"], result["authHelpText"]), ("Sign-in expired", grok.AUTH_HELP))
+
+    def test_expiry_with_nanoseconds_is_read_on_every_python(self):
+        # Grok writes nine fractional digits; Python 3.10 parses six at most.
+        self.assertTrue(grok.token_expired({"expires_at": "2020-10-26T06:51:47.543982219Z"}))
+        self.assertFalse(grok.token_expired({"expires_at": "2999-10-26T06:51:47.543982219Z"}))
+        self.assertFalse(grok.token_expired({"expires_at": "garbage"}))
+
     def test_429_backs_off_even_a_forced_refresh(self):
         self.login(iso(3600))
         calls = []
@@ -397,6 +436,46 @@ class GrokBotTests(FakeHome):
         self.assertEqual(result["authHelpText"], grokbot.EXPIRED_HELP)
         self.assertNotIn("retryAdvised", result)
         self.assertEqual(self.calls, [])  # no token endpoint, no API call
+
+    def test_cached_limits_under_a_status_carry_their_age(self):
+        """The app's token ran out two days ago: the kept weekly figure is
+        shown, dated, so the panel never passes it off as live."""
+        self.write(".cursor/auth.json", {"accessToken": jwt(time.time() - 60)})
+        fetched = round((time.time() - 2 * 86400) * 1000)
+        cache = {"fetchedAtMs": fetched, "tierLabel": "SuperGrok", "limits": [
+            {"label": "Weekly (7-day)", "title": "Weekly", "percent": 0.15, "resetsAt": iso(3 * 86400)}]}
+        self.write(".cache/omarchy/agent-usage/grok-bot-limits.json", cache)
+        self.answer = (200, {})
+        result = grokbot.collect_limits(False)
+        self.assertEqual(result["usageStatusText"], "Sign-in expired")
+        self.assertEqual(len(result["limits"]), 1)
+        self.assertTrue(result["limitsAsOf"].startswith("20"))
+        out = io.StringIO()
+        old_argv = sys.argv
+        sys.argv = ["collect-grok-bot"]
+        try:
+            with contextlib.redirect_stdout(out):
+                grokbot.main()
+        finally:
+            sys.argv = old_argv
+        self.assertEqual(json.loads(out.getvalue())["limitsAsOf"], result["limitsAsOf"])
+        # Once that week has reset, the kept figure is void and is dropped.
+        cache["limits"][0]["resetsAt"] = iso(-3600)
+        self.write(".cache/omarchy/agent-usage/grok-bot-limits.json", cache)
+        result = grokbot.collect_limits(False)
+        self.assertEqual(result["limits"], [])
+        self.assertNotIn("limitsAsOf", result)
+        self.assertEqual(self.calls, [])
+
+    def test_a_live_answer_is_never_dated(self):
+        self.write(".cursor/auth.json", {"accessToken": jwt(time.time() + 3600)})
+        self.write(".cache/omarchy/agent-usage/grok-bot-limits.json", {
+            "fetchedAtMs": round((time.time() - 3600) * 1000),
+            "limits": [{"label": "Weekly (7-day)", "title": "Weekly", "percent": 0.5, "resetsAt": iso(86400)}]})
+        self.answer = (200, {"usagePercent": 100, "hasAvailableUsage": False, "nextResetTimestampUtc": iso(86400)})
+        result = grokbot.collect_limits(True)
+        self.assertEqual(result["usageStatusText"], "Weekly Grok Bot allowance exhausted")
+        self.assertNotIn("limitsAsOf", result)
 
     def test_a_valid_token_reads_the_weekly_pool(self):
         self.write(".cursor/auth.json", {"accessToken": jwt(time.time() + 3600)})

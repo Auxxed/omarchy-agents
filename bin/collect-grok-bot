@@ -116,6 +116,24 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
+def window_open(entry: Any) -> bool:
+    """False once a kept window's reset time has passed: its percentage
+    describes an allowance that has since been renewed, so it says nothing
+    about the window running now."""
+    if not isinstance(entry, dict):
+        return False
+    raw = str(entry.get("resetsAt") or "").strip()
+    if not raw:
+        return True
+    try:
+        parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed > dt.datetime.now(dt.timezone.utc)
+
+
 def jwt_claims(token: str) -> dict[str, Any]:
     try:
         payload = token.split(".")[1]
@@ -407,8 +425,15 @@ def collect_limits(force: bool) -> dict[str, Any]:
     except OSError:
         cache_file = None
     cached = (read_bounded_json(cache_file, MAX_CACHE_BYTES) if cache_file else None) or {}
-    fallback = cached.get("limits") if isinstance(cached.get("limits"), list) else []
+    kept = cached.get("limits") if isinstance(cached.get("limits"), list) else []
+    # A kept window that has reset since is dropped: its percentage is void.
+    fallback = [entry for entry in kept if window_open(entry)]
     fallback_tier = str(cached.get("tierLabel") or "")
+    # Cached limits served under a status (sign-in expired, API down) are only
+    # as fresh as this; main() passes it on so the panel can say so.
+    fetched_ms = number(cached.get("fetchedAtMs"))
+    if fallback and fetched_ms > 0:
+        result["limitsAsOf"] = dt.datetime.fromtimestamp(fetched_ms / 1000, dt.timezone.utc).isoformat()
 
     if not credentials_present():
         result["usageStatusText"] = "Waiting for auth"
@@ -469,6 +494,8 @@ def collect_limits(force: bool) -> dict[str, Any]:
         result["retryAdvised"] = True
         return result
 
+    # A live answer: nothing below is a cached copy.
+    result.pop("limitsAsOf", None)
     used = usage_percent(payload.get("usagePercent"))
     if used < 0:
         used = 0.0 if payload.get("hasAvailableUsage") else 1.0
@@ -527,6 +554,8 @@ def main() -> int:
     }
     if limits.get("retryAdvised"):
         record["retryAdvised"] = True
+    if limits["usageStatusText"] and limits["limits"] and limits.get("limitsAsOf"):
+        record["limitsAsOf"] = limits["limitsAsOf"]
     record.update(stats)
     print(json.dumps(record, separators=(",", ":"), sort_keys=True))
     return 0

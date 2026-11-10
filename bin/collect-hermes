@@ -198,6 +198,24 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
+def window_open(entry: Any) -> bool:
+    """False once a kept window's reset time has passed: its percentage
+    describes an allowance that has since been renewed, so it says nothing
+    about the window running now."""
+    if not isinstance(entry, dict):
+        return False
+    raw = str(entry.get("resetsAt") or "").strip()
+    if not raw:
+        return True
+    try:
+        parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed > dt.datetime.now(dt.timezone.utc)
+
+
 def retry_after_seconds(headers: Any) -> int:
     """Seconds a 429 asks us to wait: Retry-After when it is a plain number,
     never less than RATE_LIMIT_SECONDS nor more than an hour."""
@@ -685,7 +703,9 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
     except OSError:
         probe_cache = None
     cached = (read_bounded_json(probe_cache, MAX_CACHE_BYTES) if probe_cache else None) or {}
-    fallback_limits = cached.get("limits") if isinstance(cached.get("limits"), list) else []
+    kept = cached.get("limits") if isinstance(cached.get("limits"), list) else []
+    # A kept window that has reset since is dropped: its percentage is void.
+    fallback_limits = [entry for entry in kept if window_open(entry)]
     fallback_tier = str(cached.get("tierLabel") or "")
     fallback_balance = cached.get("balance") if isinstance(cached.get("balance"), dict) else None
 
