@@ -44,8 +44,10 @@ omarchy plugin disable omarchy.agents
 ### What you need
 
 The panel is display-only plus launch. Collectors need the matching CLI (or
-desktop app) already installed and signed in. Omarchy already ships
-`omarchy-agent-usage-update` for Claude, Codex, and Fireworks.
+desktop app) already installed and signed in. Omarchy's own
+`omarchy-agent-usage-update` collects Claude, Codex, Fireworks and the other
+agents it knows; any of them you have used gets a tab too. This plugin's
+collectors write the Grok, Grok Bot and Hermes records.
 
 | Tab | Needs |
 |---|---|
@@ -70,6 +72,13 @@ its own timer (default 15 minutes).
   window would be by now. Under it, the reset countdown says where the
   window is heading at the current rate: "~40% left at reset", or "Runs out
   in 1d 9h at this pace" in the urgent color
+- Limits that could not be refreshed are a **cached copy**: the section is
+  headed "LIMITS · AS OF 2D 4H AGO", drawn dimmed, and shows no pace. A
+  cached window whose reset time has passed is dropped, since its figure
+  describes an allowance that has been renewed since
+- Grok's access token lapses after a few hours and the CLI renews it when it
+  next starts, so that reads "Limits paused" (start Grok once). "Sign-in
+  expired" is kept for a sign-in that really has to be redone
 - One **notification** when a limit window crosses 90% (`alertPercent`). A
   window already past it when the shell starts stays quiet, so a restart
   never repeats an alert

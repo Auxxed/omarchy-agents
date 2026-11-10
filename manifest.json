@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.auxxed.agents",
   "name": "Agent Gauge",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "author": "auxxed",
   "license": "MIT",
   "description": "Claude Code, Grok, Grok Bot, Hermes, Codex, and Fireworks usage in a native Omarchy bar panel (each agent gets a tab once it has been used): limit meters with pace, an alert when a limit runs high, launch for the selected agent, and Hermes session, gateway and cron controls.",
