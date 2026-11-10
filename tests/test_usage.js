@@ -157,6 +157,8 @@ test("formatting", () => {
   assert.strictEqual(U.limitsAge({ limitsAsOf: iso(NOW - 2 * DAY - 4 * HOUR) }, NOW), "2d 4h ago")
   assert.strictEqual(U.limitsAge({ limitsAsOf: "garbage" }, NOW), "")
   assert.strictEqual(U.heroMeta({ tierLabel: "pro" }), "Pro")
+  // No known plan: no line, rather than calling local history a "Subscription".
+  assert.strictEqual(U.heroMeta({ tierLabel: "" }), "")
 })
 
 test("model rows are the four heaviest", () => {

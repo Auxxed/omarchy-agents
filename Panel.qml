@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Usage.js" as U
 
@@ -12,11 +13,11 @@ Panel {
   ipcTarget: "io.github.auxxed.agents"
   manageIpc: false
 
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
-  readonly property color urgent: bar ? bar.urgent : Color.urgent
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.55)
-  readonly property color surface: Color.popups.background
-  readonly property color track: Style.selectedFillFor(foreground, Color.accent)
+  readonly property color surface: Commons.Color.popups.background
+  readonly property color track: Style.selectedFillFor(foreground, Commons.Color.accent)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   readonly property var providers: usage.enabledProviders
@@ -231,7 +232,7 @@ Panel {
     var candidates = []
     var id = root.safeId(p.providerId)
     if (id === "") return []
-    if (colorLuminance(surfaceColor || Color.background) >= 0.5)
+    if (colorLuminance(surfaceColor || Commons.Color.background) >= 0.5)
       candidates.push(Qt.resolvedUrl("assets/" + id + "-light.svg"))
     candidates.push(Qt.resolvedUrl("assets/" + id + ".svg"))
     return candidates
@@ -450,18 +451,36 @@ Panel {
             width: parent.width
             spacing: Style.spacing.md
 
-            readonly property real cellWidth: root.providers.length > 0
-              ? (width - spacing * (root.providers.length - 1)) / root.providers.length
-              : 0
+            readonly property real room: Math.max(0, width - spacing * (root.providers.length - 1))
+            readonly property real cellWidth: root.providers.length > 0 ? room / root.providers.length : 0
+            // Equal cells while every name fits one. Past that, each tab gets
+            // room in proportion to its name, so "Grok" gives way to "Claude
+            // Code" instead of the long names shrinking and truncating.
+            readonly property var natural: {
+              var total = 0
+              var widest = 0
+              for (var i = 0; i < providerTabs.count; i++) {
+                var tab = providerTabs.itemAt(i)
+                if (!tab) continue
+                total += tab.implicitWidth
+                widest = Math.max(widest, tab.implicitWidth)
+              }
+              return { total: total, widest: widest }
+            }
+            function tabWidth(own) {
+              if (natural.total <= 0 || natural.widest <= cellWidth) return cellWidth
+              return room * own / natural.total
+            }
 
             Repeater {
+              id: providerTabs
               model: root.providers
 
               Button {
                 required property var modelData
                 required property int index
 
-                width: providerSwitch.cellWidth
+                width: providerSwitch.tabWidth(implicitWidth)
                 text: root.plain(modelData.providerName, 24)
                 selected: index === root.providerIndex
                 hasCursor: root.cursorActive && index === root.providerIndex

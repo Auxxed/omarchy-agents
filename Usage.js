@@ -224,11 +224,12 @@ function balanceDetailText(b) {
   return text
 }
 
-// The plan you pay for, under the name of the tool it pays for.
+// The plan you pay for, under the name of the tool it pays for. An agent
+// with no known plan (local history only) gets no line rather than a guess.
 function heroMeta(p) {
   if (!p) return ""
   var tier = String(p.tierLabel || "")
-  if (tier === "") return "Subscription"
+  if (tier === "") return ""
   return tier.charAt(0).toUpperCase() + tier.slice(1)
 }
 
