@@ -212,6 +212,21 @@ def sanitize_hermes(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def limits_as_of(raw: dict[str, Any]) -> str:
+    """When the limits were measured, if they are a cached copy. This
+    plugin's collectors write limitsAsOf; Omarchy's packaged ones say the same
+    thing as limitsStale plus limitsFetchedAt (epoch milliseconds)."""
+    value = raw.get("limitsAsOf")
+    if isinstance(value, str) and ISO_TIME_RE.fullmatch(value):
+        return value
+    fetched = finite(raw.get("limitsFetchedAt"))
+    if raw.get("limitsStale") is True and fetched is not None and 0 < fetched < 4e12:
+        import datetime
+
+        return datetime.datetime.fromtimestamp(fetched / 1000, datetime.timezone.utc).isoformat()
+    return ""
+
+
 def sanitize_record(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -296,8 +311,7 @@ def sanitize_record(raw: Any) -> dict[str, Any] | None:
         "modelUsage": models,
         "retryAdvised": raw.get("retryAdvised") is True,
         # Set when the limits are a cached copy served under a status.
-        "limitsAsOf": raw["limitsAsOf"] if isinstance(raw.get("limitsAsOf"), str)
-        and ISO_TIME_RE.fullmatch(raw["limitsAsOf"]) else "",
+        "limitsAsOf": limits_as_of(raw),
         "scope": clip_str(raw.get("scope") or "device", 16),
     }
     if balance is not None:

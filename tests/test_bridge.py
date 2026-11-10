@@ -79,6 +79,22 @@ class Sanitize(unittest.TestCase):
                          "2026-10-17T05:30:07.591000+00:00")
         self.assertEqual(bridge.sanitize_record({"id": "g", "limitsAsOf": "<b>yesterday</b>"})["limitsAsOf"], "")
 
+    def test_packaged_stale_limits_are_dated_too(self):
+        """Omarchy's own collectors mark a cached copy with limitsStale and
+        limitsFetchedAt (epoch ms). Without this the panel showed a stale
+        Claude or Codex figure as live, pace line and all."""
+        stale = {"id": "claude", "limitsStale": True, "limitsFetchedAt": 1794336507339}
+        self.assertEqual(bridge.sanitize_record(stale)["limitsAsOf"], "2026-11-10T18:48:27.339000+00:00")
+        self.assertRegex(bridge.sanitize_record(dict(stale, limitsFetchedAt=1794336507000))["limitsAsOf"],
+                         bridge.ISO_TIME_RE)
+        for live in ({"limitsStale": False, "limitsFetchedAt": 1794336507339}, {"limitsStale": True},
+                     {"limitsStale": True, "limitsFetchedAt": 0}, {"limitsStale": True, "limitsFetchedAt": "x"},
+                     {"limitsStale": True, "limitsFetchedAt": float("inf")}, {"limitsStale": "yes", "limitsFetchedAt": 5}):
+            self.assertEqual(bridge.sanitize_record(dict(live, id="claude"))["limitsAsOf"], "", live)
+        # A collector's own stamp wins.
+        both = dict(stale, limitsAsOf="2026-10-17T05:30:07.591000+00:00")
+        self.assertEqual(bridge.sanitize_record(both)["limitsAsOf"], "2026-10-17T05:30:07.591000+00:00")
+
     def test_every_collector_field_reaches_the_panel(self):
         """The bridge rebuilds records from a whitelist. Twice a collector
         field (limitsAsOf, then runningWorkers and lastEnded) never reached
