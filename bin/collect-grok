@@ -28,6 +28,8 @@ import sys
 import tempfile
 import time
 import urllib.error
+
+sys.dont_write_bytecode = True
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -837,34 +839,37 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
     try:
         payload = fetch_proxy_json(BILLING_URL, headers)
     except urllib.error.HTTPError as error:
-        if error.code == 429:
-            wait = retry_after_seconds(error.headers)
-            if probe_cache is not None:
-                try:
-                    write_json(probe_cache, {**cached, "backoffUntilMs": round((time.time() + wait) * 1000)})
-                except OSError:
-                    pass
+        try:
+            if error.code == 429:
+                wait = retry_after_seconds(error.headers)
+                if probe_cache is not None:
+                    try:
+                        write_json(probe_cache, {**cached, "backoffUntilMs": round((time.time() + wait) * 1000)})
+                    except OSError:
+                        pass
+                result["limits"] = fallback
+                result["tierLabel"] = fallback_tier
+                result["unified"] = fallback_unified
+                result["balance"] = fallback_balance
+                result["authHelpText"] = ""
+                result["usageStatusText"] = f"Rate limited, next try in {max(1, round(wait / 60))}m"
+                return result
+            if error.code in (401, 403):
+                result["limits"] = fallback
+                result["tierLabel"] = fallback_tier
+                result["unified"] = fallback_unified
+                result["balance"] = fallback_balance
+                result["usageStatusText"] = "Sign-in expired"
+                return result
             result["limits"] = fallback
             result["tierLabel"] = fallback_tier
             result["unified"] = fallback_unified
             result["balance"] = fallback_balance
-            result["authHelpText"] = ""
-            result["usageStatusText"] = f"Rate limited, next try in {max(1, round(wait / 60))}m"
+            result["usageStatusText"] = "Grok limits unavailable"
+            result["retryAdvised"] = True
             return result
-        if error.code in (401, 403):
-            result["limits"] = fallback
-            result["tierLabel"] = fallback_tier
-            result["unified"] = fallback_unified
-            result["balance"] = fallback_balance
-            result["usageStatusText"] = "Sign-in expired"
-            return result
-        result["limits"] = fallback
-        result["tierLabel"] = fallback_tier
-        result["unified"] = fallback_unified
-        result["balance"] = fallback_balance
-        result["usageStatusText"] = "Grok limits unavailable"
-        result["retryAdvised"] = True
-        return result
+        finally:
+            error.close()
     except Exception:
         result["limits"] = fallback
         result["tierLabel"] = fallback_tier

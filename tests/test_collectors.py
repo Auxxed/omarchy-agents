@@ -24,6 +24,8 @@ import unittest
 import urllib.error
 from importlib.machinery import SourceFileLoader
 
+sys.dont_write_bytecode = True
+
 BIN = pathlib.Path(__file__).resolve().parents[1] / "bin"
 
 

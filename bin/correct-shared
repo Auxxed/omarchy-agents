@@ -12,12 +12,16 @@ change, so a path watch can run this after every collector without looping.
 from __future__ import annotations
 
 import datetime as dt
+import importlib.util
 import json
 import os
+import secrets
 import stat
 import sys
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 HERE = Path(__file__).resolve().parent
 USAGE = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")) / "omarchy/agents/usage"
@@ -25,7 +29,10 @@ USAGE = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state"))
 
 def load(name: str):
     loader = SourceFileLoader("correct_" + name.replace("-", "_"), str(HERE / name))
-    return loader.load_module()
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
 
 
 def read_json(path: Path) -> dict:
@@ -50,16 +57,25 @@ def read_json(path: Path) -> dict:
 
 def write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    tmp = path.with_name("." + path.name + ".correct.tmp")
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     data = json.dumps(payload, indent=2, sort_keys=True) + "\n"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
-        os.write(fd, data.encode("utf-8"))
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            fd = -1
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def same_record(current: dict, payload: dict) -> bool:

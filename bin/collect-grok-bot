@@ -30,12 +30,15 @@ import sys
 import tempfile
 import time
 import uuid
+import importlib.util
 import urllib.error
 import urllib.parse
 import urllib.request
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from typing import Any
+
+sys.dont_write_bytecode = True
 
 AGENT_ID = "grok-bot"
 AGENT_NAME = "Grok Bot"
@@ -290,10 +293,13 @@ def http_json(url: str, *, method: str = "GET", headers: dict[str, str] | None =
             status = int(resp.status)
     except urllib.error.HTTPError as exc:
         try:
-            body = exc.read(MAX_HTTP_BYTES)
-        except Exception:
-            body = b""
-        status = int(exc.code)
+            try:
+                body = exc.read(MAX_HTTP_BYTES)
+            except Exception:
+                body = b""
+            status = int(exc.code)
+        finally:
+            exc.close()
     except Exception:
         return -1, {}
     if not body or len(body) > MAX_HTTP_BYTES:
@@ -414,7 +420,10 @@ def grok_collector():
         return _grok_module
     sibling = Path(__file__).resolve().with_name("collect-grok")
     loader = SourceFileLoader("agents_collect_grok", str(sibling))
-    return loader.load_module()
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
 
 
 def shared_from_grok(force: bool) -> dict[str, Any] | None:
