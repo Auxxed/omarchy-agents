@@ -5,9 +5,13 @@
 """Collect Grok Build usage into the same JSON record the agents panel uses for Claude.
 
 Local stats come from billed turn_completed rows in $GROK_HOME/sessions.
-Limits and plan come from the SuperGrok CLI-proxy billing endpoint, using the
+Limits and plan come from the Grok CLI-proxy billing endpoint, using the
 already-signed-in grok.com OIDC token in ~/.grok/auth.json. The token is only
 sent in an HTTP header; this command never writes credentials.
+
+An X Subscription seat (isUnifiedBillingUser) has one weekly pool shared by
+Grok and Grok Bot. GrokPro on that bill is X Premium, not a separate SuperGrok
+allowance.
 """
 
 from __future__ import annotations
@@ -71,8 +75,17 @@ PRODUCT_TITLES = {
     "Imagine": "Imagine",
     "GrokVoice": "Voice",
     "Voice": "Voice",
+    "GrokBot": "Grok Bot",
+    "Bot": "Grok Bot",
 }
-PRODUCT_ORDER = ("Grok Build", "Chat", "Imagine", "Voice")
+PRODUCT_ORDER = ("Grok Build", "Chat", "Imagine", "Voice", "Grok Bot")
+# GrokPro is the $30 seat. On a unified X Subscription bill that seat is
+# X Premium; leftover SuperGrok (not unified) keeps the old name.
+UNIFIED_PLAN_LABELS = {
+    "SuperGrok": "X Premium",
+    "SuperGrok Plus": "X Super",
+    "SuperGrok Heavy": "X Ultra",
+}
 
 
 def expand_path(value: str) -> Path:
@@ -590,17 +603,20 @@ def product_title(product: str) -> str:
     return PRODUCT_TITLES.get(raw, raw)
 
 
-def plan_label(tier: str) -> str:
+def plan_label(tier: str, unified: bool = False) -> str:
     raw = str(tier or "").strip()
     if not raw:
         return ""
     if raw in PLAN_LABELS:
-        return PLAN_LABELS[raw]
-    if raw.startswith("SuperGrok") and raw != "SuperGrok":
+        label = PLAN_LABELS[raw]
+    elif raw.startswith("SuperGrok") and raw != "SuperGrok":
         rest = raw[len("SuperGrok"):]
-        if rest and " " not in rest:
-            return "SuperGrok " + rest
-    return raw.replace("_", " ")
+        label = "SuperGrok " + rest if rest and " " not in rest else raw.replace("_", " ")
+    else:
+        label = raw.replace("_", " ")
+    if unified and label in UNIFIED_PLAN_LABELS:
+        return UNIFIED_PLAN_LABELS[label]
+    return label
 
 
 def money_cents(value: Any) -> float:
@@ -622,18 +638,25 @@ def parse_billing(payload: dict[str, Any]) -> dict[str, Any]:
         "usageStatusText": "",
         "authHelpText": "",
         "balance": None,
+        "unified": False,
     }
     config = payload.get("config") if isinstance(payload.get("config"), dict) else payload
     if not isinstance(config, dict):
         config = {}
 
+    unified = config.get("isUnifiedBillingUser") is True
+    result["unified"] = unified
     percent = usage_percent(config.get("creditUsagePercent"))
     period = config.get("currentPeriod") if isinstance(config.get("currentPeriod"), dict) else {}
     reset = str((period or {}).get("end") or config.get("billingPeriodEnd") or "")
+    window = period_label(str((period or {}).get("type") or ""))
+    # One pool for Chat, Build, Voice, Imagine, and Grok Bot. The row says so.
+    if unified and window == "Weekly":
+        window = "Shared Weekly"
     if percent >= 0:
         result["limits"].append({
             "label": f"{period_label(str((period or {}).get('type') or ''))} (7-day)",
-            "title": period_label(str((period or {}).get("type") or "")),
+            "title": window,
             "percent": percent,
             "resetsAt": reset,
         })
@@ -649,9 +672,14 @@ def parse_billing(payload: dict[str, Any]) -> dict[str, Any]:
         product_percent = usage_percent(entry.get("usagePercent"))
         if product_percent < 0:
             continue
+        # On the shared bill a product at the same percent is the pool itself,
+        # not a second allowance. A different percent is called out on its own.
+        if unified and title == "Grok Bot" and percent >= 0 and abs(product_percent - percent) < 0.005:
+            continue
+        shown = "Grok Bot Weekly" if unified and title == "Grok Bot" else title
         products[title] = {
-            "label": title,
-            "title": title,
+            "label": shown,
+            "title": shown,
             "percent": product_percent,
             "resetsAt": reset,
         }
@@ -679,7 +707,8 @@ def parse_billing(payload: dict[str, Any]) -> dict[str, Any]:
             or config.get("subscriptionTier")
             or config.get("subscription_tier")
             or ""
-        )
+        ),
+        unified=unified,
     )
     return result
 
@@ -727,6 +756,7 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
         "usageStatusText": "",
         "authHelpText": AUTH_HELP,
         "balance": None,
+        "unified": False,
     }
     try:
         probe_cache: Path | None = cache_root() / "grok-limits.json"
@@ -735,6 +765,7 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
     cached = (read_bounded_json(probe_cache, MAX_CACHE_BYTES) if probe_cache else None) or {}
     fallback = usable_cached_limits(cached)
     fallback_tier = str(cached.get("tierLabel") or "")
+    fallback_unified = cached.get("unified") is True
     fallback_balance = cached.get("balance") if isinstance(cached.get("balance"), dict) else None
     # Cached limits served under a status (sign-in expired, API down) are only
     # as fresh as this; main() passes it on so the panel can say so.
@@ -747,6 +778,7 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
         if fallback:
             result["limits"] = fallback
             result["tierLabel"] = fallback_tier
+            result["unified"] = fallback_unified
             result["balance"] = fallback_balance
             result["usageStatusText"] = "Sign-in missing"
         else:
@@ -758,6 +790,7 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
     if token_expired(login):
         result["limits"] = fallback
         result["tierLabel"] = fallback_tier
+        result["unified"] = fallback_unified
         result["balance"] = fallback_balance
         if token_renewable(login):
             result["usageStatusText"] = "Limits paused"
@@ -784,6 +817,7 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
     if backoff_until > time.time():
         result["limits"] = fallback
         result["tierLabel"] = fallback_tier
+        result["unified"] = fallback_unified
         result["balance"] = fallback_balance
         result["authHelpText"] = ""
         minutes = max(1, round((backoff_until - time.time()) / 60))
@@ -795,6 +829,7 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
         if fetched_at and 0 <= time.time() - fetched_at < PROBE_MIN_INTERVAL_SECONDS and fallback:
             result["limits"] = fallback
             result["tierLabel"] = fallback_tier
+            result["unified"] = fallback_unified
             result["balance"] = fallback_balance
             result["authHelpText"] = ""
             return result
@@ -811,6 +846,7 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
                     pass
             result["limits"] = fallback
             result["tierLabel"] = fallback_tier
+            result["unified"] = fallback_unified
             result["balance"] = fallback_balance
             result["authHelpText"] = ""
             result["usageStatusText"] = f"Rate limited, next try in {max(1, round(wait / 60))}m"
@@ -818,11 +854,13 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
         if error.code in (401, 403):
             result["limits"] = fallback
             result["tierLabel"] = fallback_tier
+            result["unified"] = fallback_unified
             result["balance"] = fallback_balance
             result["usageStatusText"] = "Sign-in expired"
             return result
         result["limits"] = fallback
         result["tierLabel"] = fallback_tier
+        result["unified"] = fallback_unified
         result["balance"] = fallback_balance
         result["usageStatusText"] = "Grok limits unavailable"
         result["retryAdvised"] = True
@@ -830,16 +868,23 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
     except Exception:
         result["limits"] = fallback
         result["tierLabel"] = fallback_tier
+        result["unified"] = fallback_unified
         result["balance"] = fallback_balance
         result["usageStatusText"] = "Grok limits unavailable"
         result["retryAdvised"] = True
         return result
 
     parsed = parse_billing(payload)
+    # A live answer replaces the cached copy, so the panel must not keep
+    # dating these numbers from the previous probe.
+    result.pop("limitsAsOf", None)
     if not parsed.get("tierLabel"):
         try:
             user = fetch_proxy_json(USER_URL, headers)
-            parsed["tierLabel"] = plan_label(str(user.get("subscriptionTier") or user.get("subscription_tier") or ""))
+            parsed["tierLabel"] = plan_label(
+                str(user.get("subscriptionTier") or user.get("subscription_tier") or ""),
+                unified=bool(parsed.get("unified")),
+            )
         except Exception:
             parsed["tierLabel"] = fallback_tier
 
@@ -851,6 +896,7 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
                 "fetchedAtMs": round(time.time() * 1000),
                 "limits": result["limits"],
                 "tierLabel": result["tierLabel"],
+                "unified": result.get("unified") is True,
                 "balance": result["balance"],
             })
         except OSError:

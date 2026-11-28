@@ -150,7 +150,7 @@ it.
 |---|---|---|
 | Claude (packaged) | `https://api.anthropic.com/api/oauth/usage` | Claude CLI OAuth |
 | Grok | `https://cli-chat-proxy.grok.com/v1/billing?format=credits` and `/v1/user?include=subscription` | `~/.grok/auth.json` OIDC token |
-| Grok Bot | `https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus` | Grok Bot `sand-secrets.json` or `~/.cursor/auth.json` |
+| Grok Bot | The same Grok billing pool when the seat is on The X Subscription. Otherwise `https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus` | Grok login, or Grok Bot `sand-secrets.json` / `~/.cursor/auth.json` on a leftover plan |
 | Hermes | `https://portal.nousresearch.com/api/oauth/account` | `~/.hermes/auth.json` Nous token |
 | Fireworks (packaged) | Fireworks billing API | `FIREWORKS_API_KEY` / `firectl` |
 

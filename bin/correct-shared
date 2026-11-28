@@ -1,0 +1,157 @@
+#!/usr/bin/python3 -I
+"""Point the agents panel at the shared X Subscription pool.
+
+Omarchy's packaged collectors write grok.json with the old SuperGrok label
+and leave Grok Bot on Cursor's separate meter. On a unified seat this keeps
+the packaged Grok stats and only replaces the plan and the limit rows, writes
+the Grok Bot record from the same pool, and hides a packaged grokbot.json
+that would show a second allowance. A write happens only when the bytes
+change, so a path watch can run this after every collector without looping.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import stat
+import sys
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+USAGE = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")) / "omarchy/agents/usage"
+
+
+def load(name: str):
+    loader = SourceFileLoader("correct_" + name.replace("-", "_"), str(HERE / name))
+    return loader.load_module()
+
+
+def read_json(path: Path) -> dict:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_size > 1_048_576:
+            return {}
+        with os.fdopen(fd, "r", encoding="utf-8") as handle:
+            fd = -1
+            payload = json.load(handle)
+        return payload if isinstance(payload, dict) else {}
+    except Exception:
+        return {}
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    tmp = path.with_name("." + path.name + ".correct.tmp")
+    data = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        os.write(fd, data.encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def same_record(current: dict, payload: dict) -> bool:
+    """Ignore updatedAt so a path watch does not rewrite the file forever."""
+    def view(record: dict) -> str:
+        kept = {key: value for key, value in record.items() if key != "updatedAt"}
+        return json.dumps(kept, sort_keys=True)
+
+    return view(current) == view(payload)
+
+
+def patch_grok(existing: dict, limits: dict) -> dict:
+    """Keep packaged stats. Replace the plan and meters when the seat is unified."""
+    if limits.get("unified") is not True or not limits.get("limits"):
+        return existing
+    patched = dict(existing)
+    patched["tierLabel"] = limits.get("tierLabel") or patched.get("tierLabel") or ""
+    patched["limits"] = limits["limits"]
+    status = str(limits.get("usageStatusText") or "")
+    if status:
+        patched["usageStatusText"] = status
+        patched["authHelpText"] = str(limits.get("authHelpText") or "")
+        if limits.get("limitsAsOf"):
+            patched["limitsAsOf"] = limits["limitsAsOf"]
+    else:
+        patched["usageStatusText"] = ""
+        patched["authHelpText"] = ""
+        patched.pop("limitsStale", None)
+        patched.pop("limitsAsOf", None)
+    return patched
+
+
+def hide_separate_bot(record: dict) -> dict:
+    """A packaged grokbot.json must not show a second allowance beside the shared one."""
+    hidden = dict(record)
+    hidden["ready"] = False
+    hidden["limits"] = []
+    hidden["tierLabel"] = ""
+    hidden["usageStatusText"] = ""
+    hidden["authHelpText"] = ""
+    hidden.pop("limitsStale", None)
+    hidden.pop("limitsAsOf", None)
+    return hidden
+
+
+def main() -> int:
+    grok = load("collect-grok")
+    bot = load("collect-grok-bot")
+    home = grok.grok_home()
+    limits = grok.collect_limits(home, "--force" in sys.argv)
+    grok_path = USAGE / "grok.json"
+    existing = read_json(grok_path)
+    if existing:
+        patched = patch_grok(existing, limits)
+        if patched is not existing and not same_record(existing, patched):
+            patched["updatedAt"] = dt.datetime.now(dt.timezone.utc).isoformat()
+            write_json(grok_path, patched)
+
+    bot_limits = bot.collect_limits("--force" in sys.argv)
+    shared = str(bot_limits.get("usageStatusText") or "") == bot.SHARED_STATUS or (
+        bool(bot_limits.get("limits")) and str((bot_limits["limits"][0] or {}).get("title") or "") == "Shared Weekly"
+    )
+    if shared or bot_limits.get("limits") or bot_limits.get("usageStatusText"):
+        record = {
+            "schemaVersion": 1,
+            "id": bot.AGENT_ID,
+            "name": bot.AGENT_NAME,
+            "ready": len(bot_limits.get("limits") or []) > 0,
+            "hasLocalStats": False,
+            "hasPromptStats": False,
+            "tierLabel": bot_limits.get("tierLabel") or "",
+            "usageStatusText": bot_limits.get("usageStatusText") or "",
+            "authHelpText": bot_limits.get("authHelpText") or "",
+            "limits": bot_limits.get("limits") or [],
+        }
+        if bot_limits.get("limitsAsOf") and record["usageStatusText"] and record["limits"]:
+            record["limitsAsOf"] = bot_limits["limitsAsOf"]
+        bot_path = USAGE / "grok-bot.json"
+        current_bot = read_json(bot_path)
+        if not same_record(current_bot, record):
+            record["updatedAt"] = dt.datetime.now(dt.timezone.utc).isoformat()
+            write_json(bot_path, record)
+
+    if shared:
+        packaged = USAGE / "grokbot.json"
+        current = read_json(packaged)
+        if current and (current.get("ready") or current.get("limits") or current.get("tierLabel")):
+            hidden = hide_separate_bot(current)
+            if not same_record(current, hidden):
+                write_json(packaged, hidden)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

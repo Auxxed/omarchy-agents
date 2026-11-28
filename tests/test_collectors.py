@@ -151,7 +151,27 @@ class GrokTests(FakeHome):
         self.assertEqual([l["title"] for l in parsed["limits"]], ["Weekly", "Grok Build", "Chat"])
         self.assertAlmostEqual(parsed["limits"][0]["percent"], 0.42)
         self.assertEqual(parsed["tierLabel"], "SuperGrok Plus")
+        self.assertFalse(parsed["unified"])
         self.assertEqual(parsed["balance"], {"remaining": 12.5, "funded": 15.0, "spent": 2.5, "currency": "USD"})
+
+    def test_unified_grok_pro_is_the_x_premium_pool(self):
+        """X Premium is one weekly pool. Grok Bot at that same percent is the
+        pool itself, not a second meter."""
+        parsed = grok.parse_billing({
+            "config": {
+                "isUnifiedBillingUser": True,
+                "creditUsagePercent": 3,
+                "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": "2026-12-03T00:00:00Z"},
+                "productUsage": [{"product": "GrokBot", "usagePercent": 3},
+                                 {"product": "GrokChat", "usagePercent": 1}],
+            },
+        })
+        self.assertTrue(parsed["unified"])
+        self.assertEqual(parsed["tierLabel"], "")
+        self.assertEqual([row["title"] for row in parsed["limits"]], ["Shared Weekly", "Chat"])
+        self.assertAlmostEqual(parsed["limits"][0]["percent"], 0.03)
+        self.assertEqual(grok.plan_label("GrokPro", unified=True), "X Premium")
+        self.assertEqual(grok.plan_label("GrokPro", unified=False), "SuperGrok")
 
     def test_session_scan(self):
         root = self.home / ".grok" / "sessions"
@@ -476,6 +496,34 @@ class GrokBotTests(FakeHome):
         result = grokbot.collect_limits(True)
         self.assertEqual(result["usageStatusText"], "Weekly Grok Bot allowance exhausted")
         self.assertNotIn("limitsAsOf", result)
+
+    def test_x_premium_uses_groks_pool_instead_of_the_sand_meter(self):
+        grokbot._grok_module = grok
+        self.write(".grok/auth.json", {"x": {"auth_mode": "oidc", "key": "tok", "expires_at": iso(3600)}})
+        self.write(".cursor/auth.json", {"accessToken": jwt(time.time() + 3600)})
+
+        def billing(url, headers):
+            if "user" in url:
+                return {"subscriptionTier": "GrokPro"}
+            return {"config": {
+                "isUnifiedBillingUser": True,
+                "creditUsagePercent": 3,
+                "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": iso(86400)},
+                "productUsage": [{"product": "GrokBot", "usagePercent": 3}],
+            }}
+
+        old = grok.fetch_proxy_json
+        grok.fetch_proxy_json = billing
+        try:
+            result = grokbot.collect_limits(True)
+        finally:
+            grok.fetch_proxy_json = old
+            grokbot._grok_module = None
+        self.assertEqual(self.calls, [])
+        self.assertEqual(result["tierLabel"], "X Premium")
+        self.assertEqual(result["limits"][0]["title"], "Shared Weekly")
+        self.assertAlmostEqual(result["limits"][0]["percent"], 0.03)
+        self.assertEqual(result["usageStatusText"], "Shares Grok's weekly pool")
 
     def test_a_valid_token_reads_the_weekly_pool(self):
         self.write(".cursor/auth.json", {"accessToken": jwt(time.time() + 3600)})

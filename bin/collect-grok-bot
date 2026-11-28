@@ -4,15 +4,15 @@
 # omarchy:hidden=true
 """Collect Grok Bot weekly usage into the agents-panel JSON record.
 
-Grok Bot's allowance is separate from SuperGrok Chat/Build. It lives on
-Cursor's sand API. Credentials come from the Grok Bot app
-(~/.config/Grok Bot/sand-secrets.json) or a Cursor CLI login
-(~/.cursor/auth.json). The token is only sent as an HTTP header.
+On The X Subscription, Grok Bot spends the same weekly pool as Grok. That
+pool is the Grok billing answer (isUnifiedBillingUser), not Cursor's sand
+meter. A leftover plan that has not unified still uses the sand meter.
 
-Those logins belong to their apps: this collector only reads them. It never
-renews a token itself, because a renewal can retire the refresh token the
-app holds and sign the app out. An expired token reads as "Sign-in
-expired" until the app renews its own.
+Sand credentials come from the Grok Bot app (~/.config/Grok Bot/sand-secrets.json)
+or a Cursor CLI login (~/.cursor/auth.json). The token is only sent as an
+HTTP header. Those logins belong to their apps: this collector only reads
+them. It never renews a token itself, because a renewal can retire the
+refresh token the app holds and sign the app out.
 """
 
 from __future__ import annotations
@@ -33,12 +33,16 @@ import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from typing import Any
 
 AGENT_ID = "grok-bot"
 AGENT_NAME = "Grok Bot"
 AUTH_HELP = "Sign in to the Grok Bot app, or Cursor, to read the weekly Grok Bot pool."
+SHARED_STATUS = "Shares Grok's weekly pool"
+# Tests pin the Grok collector here. None loads bin/collect-grok beside this file.
+_grok_module = None
 EXPIRED_HELP = "Open the Grok Bot app once; it renews its own sign-in."
 CURSOR_HOST = "api2.cursor.sh"
 SAND_URL = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus"
@@ -404,6 +408,58 @@ def empty_stats() -> dict[str, Any]:
     }
 
 
+def grok_collector():
+    """The Grok billing collector, which knows when the seat is one shared pool."""
+    if _grok_module is not None:
+        return _grok_module
+    sibling = Path(__file__).resolve().with_name("collect-grok")
+    loader = SourceFileLoader("agents_collect_grok", str(sibling))
+    return loader.load_module()
+
+
+def shared_from_grok(force: bool) -> dict[str, Any] | None:
+    """The Grok weekly pool when this seat is on The X Subscription.
+
+    None means the seat is not unified, so the sand meter still applies.
+    """
+    try:
+        grok = grok_collector()
+        limits = grok.collect_limits(grok.grok_home(), force)
+    except Exception:
+        return None
+    if not isinstance(limits, dict) or limits.get("unified") is not True:
+        return None
+    weekly = None
+    for entry in limits.get("limits") or []:
+        if not isinstance(entry, dict):
+            continue
+        title = str(entry.get("title") or entry.get("label") or "").lower()
+        if "week" in title:
+            weekly = entry
+            break
+    status = str(limits.get("usageStatusText") or "")
+    result: dict[str, Any] = {
+        "limits": [],
+        "tierLabel": str(limits.get("tierLabel") or "X Premium"),
+        "usageStatusText": status or SHARED_STATUS,
+        "authHelpText": str(limits.get("authHelpText") or "") if status else "",
+    }
+    if limits.get("limitsAsOf"):
+        result["limitsAsOf"] = limits["limitsAsOf"]
+    if weekly is None:
+        return result
+    result["limits"] = [{
+        "label": "Weekly (7-day)",
+        "title": "Shared Weekly",
+        "percent": weekly.get("percent"),
+        "resetsAt": str(weekly.get("resetsAt") or ""),
+    }]
+    if not status:
+        result["usageStatusText"] = SHARED_STATUS
+        result["authHelpText"] = ""
+    return result
+
+
 def credentials_present() -> bool:
     if (grok_bot_dir() / "sand-secrets.json").is_file():
         return True
@@ -414,6 +470,9 @@ def credentials_present() -> bool:
 
 
 def collect_limits(force: bool) -> dict[str, Any]:
+    shared = shared_from_grok(force)
+    if shared is not None:
+        return shared
     result: dict[str, Any] = {
         "limits": [],
         "tierLabel": "",
