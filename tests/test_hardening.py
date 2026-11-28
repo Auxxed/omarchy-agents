@@ -10,7 +10,10 @@ import json
 import os
 import pathlib
 import re
+import sys
 import unittest
+
+sys.dont_write_bytecode = True
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SKIP = {".git", "__pycache__", "node_modules"}
@@ -121,12 +124,32 @@ class Hardening(unittest.TestCase):
     def test_scripts_are_executable_and_parse(self):
         import subprocess
         for path in sorted((ROOT / "bin").iterdir()):
+            if not path.is_file():
+                continue
             self.assertTrue(os.access(path, os.X_OK), path.name)
             kind = interpreter(path)
             if kind == ".sh":
                 subprocess.run(["/usr/bin/bash", "-n", str(path)], check=True)
             elif kind == ".py":
                 compile(path.read_text(), str(path), "exec")
+
+    def test_no_bare_color_singleton(self):
+        hits = []
+        for path in sources(".qml"):
+            text = path.read_text()
+            for match in re.finditer(r"(?<![\w.])Color\.[a-z]", text):
+                line = text.count("\n", 0, match.start()) + 1
+                hits.append(f"{path.relative_to(ROOT)}:{line}")
+        self.assertEqual(hits, [], "use Commons.Color.* (bare Color is undefined on Qt 6.12+)")
+
+    def test_animations_use_style_duration(self):
+        hits = []
+        for path in sources(".qml"):
+            text = path.read_text()
+            for match in re.finditer(r"\bduration:\s*\d+", text):
+                line = text.count("\n", 0, match.start()) + 1
+                hits.append(f"{path.relative_to(ROOT)}:{line}")
+        self.assertEqual(hits, [], "wrap animation durations in Style.duration(...)")
 
     def test_launcher_refuses_a_bad_session_id_before_running_anything(self):
         import subprocess

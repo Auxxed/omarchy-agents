@@ -13,6 +13,8 @@ Panel {
   ipcTarget: "io.github.auxxed.agents"
   manageIpc: false
 
+  property bool destroying: false
+
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.55)
@@ -224,15 +226,24 @@ Panel {
       + 0.0722 * colorChannelLuminance(color.b)
   }
 
-  // Marks resolve by convention, so a new agent's data file needs nothing
-  // from this panel: assets/<id>.svg if it ships one, the module's bar glyph
-  // if it doesn't.
+  // Bundled SVG marks in assets/ (true = also ships <id>-light.svg). Providers
+  // outside this map use the bar glyph directly so QQuickImage never emits
+  // "Cannot open" errors for missing asset files.
+  readonly property var bundledIcons: ({
+    claude: false,
+    codex: true,
+    fireworks: false,
+    grok: true,
+    "grok-bot": true,
+    hermes: true
+  })
+
   function iconCandidatesForProvider(p, surfaceColor) {
     if (!p) return []
-    var candidates = []
     var id = root.safeId(p.providerId)
-    if (id === "") return []
-    if (colorLuminance(surfaceColor || Commons.Color.background) >= 0.5)
+    if (id === "" || !(id in bundledIcons)) return []
+    var candidates = []
+    if (bundledIcons[id] && colorLuminance(surfaceColor || Commons.Color.background) >= 0.5)
       candidates.push(Qt.resolvedUrl("assets/" + id + "-light.svg"))
     candidates.push(Qt.resolvedUrl("assets/" + id + ".svg"))
     return candidates
@@ -242,17 +253,23 @@ Panel {
   // is invisible, so the icon appears the moment the first scan finds usage and
   // stays away entirely on a machine that has never run either CLI.
   visible: providers.length > 0
-  readonly property Item barButton: barShowPercent && barPercentText !== "" ? percentButton : button
+  readonly property Item barButton: !(bar && bar.vertical) && barShowPercent && barPercentText !== "" ? percentButton : button
   implicitWidth: barButton.implicitWidth
   implicitHeight: barButton.implicitHeight
 
   onProviderIndexChanged: if (panelFlick) panelFlick.contentY = 0
-  onOpenedChanged: if (opened) {
+  onOpenedChanged: if (!destroying && opened) {
     cursorActive = false
     nowMs = Date.now()
     if (panelFlick) panelFlick.contentY = 0
     leaderUsage().refreshLimits()
-    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+    Qt.callLater(function() { if (root && !root.destroying && root.opened && keyCatcher) keyCatcher.forceActiveFocus() })
+  }
+
+  Component.onDestruction: {
+    destroying = true
+    ipcTimer.stop()
+    nowTimer.stop()
   }
 
   Main {
@@ -262,24 +279,27 @@ Panel {
   }
 
   Timer {
+    id: ipcTimer
     interval: 1500
-    running: true
-    onTriggered: root.ipcOwner = root.isLeader()
+    running: !root.destroying
+    onTriggered: if (root && !root.destroying) root.ipcOwner = root.isLeader()
   }
 
   // Cheap enough to keep running: it only re-evaluates text bindings, and a
   // stale "resets in 2h" on a panel that is open is worse than a timer.
   Timer {
+    id: nowTimer
     interval: 30000
-    running: root.opened
+    running: root.opened && !root.destroying
     repeat: true
-    onTriggered: root.nowMs = Date.now()
+    onTriggered: if (root && !root.destroying) root.nowMs = Date.now()
   }
 
   Process {
     id: hermesControl
     running: false
     onExited: {
+      if (!root || root.destroying) return
       root.hermesControlPending = false
       root.leaderUsage().runUpdate("normal", ["hermes"])
     }
@@ -415,7 +435,7 @@ Panel {
                   // Advancing source from inside its own status change trips the
                   // binding-loop detector; defer the step one tick.
                   onStatusChanged: if (status === Image.Error && heroMark.candidateIndex < heroMark.candidates.length)
-                    Qt.callLater(function() { heroMark.candidateIndex++ })
+                    Qt.callLater(function() { if (heroMark) heroMark.candidateIndex++ })
                 }
 
                 Text {
@@ -1007,7 +1027,7 @@ Panel {
       color: meter.alarming ? root.urgent : root.foreground
 
       Behavior on width {
-        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
       }
     }
 
@@ -1065,7 +1085,7 @@ Panel {
         color: dayRow.today ? root.foreground : root.alpha(root.foreground, 0.55)
 
         Behavior on width {
-          NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+          NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
         }
       }
     }
@@ -1122,7 +1142,7 @@ Panel {
       color: root.alpha(root.foreground, 0.14)
 
       Behavior on width {
-        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
       }
     }
 

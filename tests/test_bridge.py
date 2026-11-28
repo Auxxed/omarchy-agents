@@ -15,6 +15,8 @@ import tempfile
 import unittest
 from importlib.machinery import SourceFileLoader
 
+sys.dont_write_bytecode = True
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BRIDGE = ROOT / "bin" / "usage-bridge"
 

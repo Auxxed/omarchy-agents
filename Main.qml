@@ -32,15 +32,17 @@ Item {
   property var agents: []
   property int dataRevision: 0
   property string listBuf: ""
+  property bool stopping: false
 
   Process {
     id: listProcess
     running: false
-    command: ["/usr/bin/python3", "-I", "-S", root.helper, "list"]
+    command: ["/usr/bin/python3", "-I", "-B", "-S", root.helper, "list"]
 
     stdout: SplitParser {
       splitMarker: ""
       onRead: function(chunk) {
+        if (!root || root.stopping) return
         root.listBuf += chunk
         if (root.listBuf.length > 4096) {
           listProcess.signal(15)
@@ -49,12 +51,14 @@ Item {
       }
     }
     onExited: function(code) {
+      if (!root || root.stopping) return
       if (code === 0) root.applyAgentListing(root.listBuf)
       root.listBuf = ""
     }
   }
 
   function rescanAgents() {
+    if (stopping) return
     if (!listProcess.running) listProcess.running = true
   }
 
@@ -89,6 +93,7 @@ Item {
   }
 
   function rebuildAgents() {
+    if (stopping) return
     var result = []
     for (var i = 0; i < agentInstantiator.count; i++) {
       var agent = agentInstantiator.objectAt(i)
@@ -99,6 +104,7 @@ Item {
   }
 
   function recordsChanged() {
+    if (stopping) return
     dataRevision++
     scheduleLimitsRetry()
   }
@@ -117,12 +123,14 @@ Item {
     interval: Math.min(root.refreshIntervalSec * 1000, 30000 * Math.pow(2, Math.min(root.retryStreak, 6)))
     repeat: false
     onTriggered: {
+      if (!root || root.stopping) return
       root.retryStreak++
       root.runUpdate("limits", root.retryAgentIds)
     }
   }
 
   function scheduleLimitsRetry() {
+    if (stopping) return
     var advising = []
     for (var i = 0; i < agents.length; i++) {
       var record = agents[i] ? agents[i].record : null
@@ -139,13 +147,23 @@ Item {
   }
 
   Component.onCompleted: rescanAgents()
+  Component.onDestruction: {
+    stopping = true
+    pendingUpdateKind = ""
+    limitsRetry.stop()
+    startupTimer.stop()
+    refreshTimer.stop()
+    if (listProcess.running) listProcess.signal(15)
+    if (updateProcess.running) updateProcess.signal(15)
+  }
 
   // The first run waits a moment so sibling widgets on other bars have
   // registered and the leader is settled.
   Timer {
+    id: startupTimer
     interval: 1500
-    running: true
-    onTriggered: if (root.leader()) root.runUpdate("normal")
+    running: !root.stopping
+    onTriggered: if (root && !root.stopping && root.leader()) root.runUpdate("normal")
   }
 
   // -------------------------------------------------------------- refresh
@@ -154,16 +172,18 @@ Item {
   property string pendingUpdateKind: ""
 
   Timer {
+    id: refreshTimer
     interval: root.refreshIntervalSec * 1000
-    running: true
+    running: !root.stopping
     repeat: true
-    onTriggered: if (root.leader()) root.runUpdate("normal")
+    onTriggered: if (root && !root.stopping && root.leader()) root.runUpdate("normal")
   }
 
   Process {
     id: updateProcess
     running: false
     onExited: {
+      if (!root || root.stopping) return
       root.rescanAgents()
       if (root.pendingUpdateKind !== "") {
         var kind = root.pendingUpdateKind
@@ -175,6 +195,7 @@ Item {
     stderr: SplitParser {
       splitMarker: ""
       onRead: function(chunk) {
+        if (!root || root.stopping) return
         if (chunk && chunk.length > 0 && chunk.length < 1024)
           console.warn("agents", chunk.trim())
       }
@@ -182,7 +203,7 @@ Item {
   }
 
   function updateCommand(kind, agentIds) {
-    var command = ["/usr/bin/python3", "-I", "-S", root.refreshHelper]
+    var command = ["/usr/bin/python3", "-I", "-B", "-S", root.refreshHelper]
     if (kind === "force") command.push("--force")
     if (kind === "limits") command.push("--limits-only")
     var providers = settings && settings.providers ? settings.providers : {}
@@ -200,6 +221,7 @@ Item {
   }
 
   function runUpdate(kind, agentIds) {
+    if (stopping) return
     if (updateProcess.running) {
       // Collapse queued requests to one full rerun; a forced refresh outranks
       // the cheaper kinds it might have been queued behind.

@@ -16,6 +16,8 @@ import stat
 import sys
 from typing import Any
 
+sys.dont_write_bytecode = True
+
 MAX_RECORD = 262144
 MAX_LIST = 32
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")

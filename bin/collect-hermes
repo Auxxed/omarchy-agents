@@ -29,6 +29,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+sys.dont_write_bytecode = True
+
 AGENT_ID = "hermes"
 AGENT_NAME = "Hermes"
 AUTH_HELP = "Run `hermes model` to restore Nous Portal usage."
@@ -763,19 +765,22 @@ def collect_limits(home: Path, force: bool) -> dict[str, Any]:
     try:
         payload = fetch_account(token)
     except urllib.error.HTTPError as error:
-        if error.code == 429:
-            wait = retry_after_seconds(error.headers)
-            if probe_cache is not None:
-                try:
-                    write_json(probe_cache, {**cached, "backoffUntilMs": round((time.time() + wait) * 1000)})
-                except OSError:
-                    pass
-            restore_fallback(f"Rate limited, next try in {max(1, round(wait / 60))}m")
-            result["authHelpText"] = ""
-            return result
-        if error.code in (401, 403):
-            return restore_fallback("Sign-in expired")
-        return restore_fallback("Nous Portal unavailable", retry=True)
+        try:
+            if error.code == 429:
+                wait = retry_after_seconds(error.headers)
+                if probe_cache is not None:
+                    try:
+                        write_json(probe_cache, {**cached, "backoffUntilMs": round((time.time() + wait) * 1000)})
+                    except OSError:
+                        pass
+                restore_fallback(f"Rate limited, next try in {max(1, round(wait / 60))}m")
+                result["authHelpText"] = ""
+                return result
+            if error.code in (401, 403):
+                return restore_fallback("Sign-in expired")
+            return restore_fallback("Nous Portal unavailable", retry=True)
+        finally:
+            error.close()
     except Exception:
         return restore_fallback("Nous Portal unavailable", retry=True)
 

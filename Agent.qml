@@ -13,6 +13,7 @@ Item {
   property string helper: ""
   property var record: null
   property string readBuf: ""
+  property bool stopping: false
 
   readonly property bool idOk: /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(agentId) && agentId.indexOf("..") < 0
 
@@ -22,16 +23,17 @@ Item {
     watchChanges: true
     blockAllReads: true
     printErrors: false
-    onFileChanged: root.reload()
+    onFileChanged: if (root && !root.stopping) root.reload()
   }
 
   Process {
     id: readProc
     running: false
-    command: ["/usr/bin/python3", "-I", "-S", root.helper, "read", root.agentId]
+    command: ["/usr/bin/python3", "-I", "-B", "-S", root.helper, "read", root.agentId]
     stdout: SplitParser {
       splitMarker: ""
       onRead: function(chunk) {
+        if (!root || root.stopping) return
         root.readBuf += chunk
         if (root.readBuf.length > 262144) {
           readProc.signal(15)
@@ -40,6 +42,7 @@ Item {
       }
     }
     onExited: function(code) {
+      if (!root || root.stopping) return
       if (code === 0)
         root.parse(root.readBuf)
       else
@@ -51,11 +54,11 @@ Item {
   Timer {
     id: killTimer
     interval: 2000
-    onTriggered: readProc.signal(9)
+    onTriggered: if (root && !root.stopping && readProc.running) readProc.signal(9)
   }
 
   function reload() {
-    if (!root.idOk || root.helper === "" || readProc.running)
+    if (root.stopping || !root.idOk || root.helper === "" || readProc.running)
       return
     root.readBuf = ""
     readProc.running = true
@@ -73,6 +76,8 @@ Item {
 
   Component.onCompleted: reload()
   Component.onDestruction: {
+    stopping = true
+    killTimer.stop()
     if (readProc.running) readProc.signal(15)
   }
 }

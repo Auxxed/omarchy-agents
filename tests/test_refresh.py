@@ -18,6 +18,8 @@ import tempfile
 import time
 import unittest
 
+sys.dont_write_bytecode = True
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
