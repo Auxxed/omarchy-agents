@@ -1,12 +1,14 @@
 #!/usr/bin/python3 -I
-"""Point the agents panel at the shared X Subscription pool.
+"""Point the native Omarchy agents panel at the shared X Subscription pool.
 
 Omarchy's packaged collectors write grok.json with the old SuperGrok label
 and leave Grok Bot on Cursor's separate meter. On a unified seat this keeps
-the packaged Grok stats and only replaces the plan and the limit rows, writes
-the Grok Bot record from the same pool, and hides a packaged grokbot.json
-that would show a second allowance. A write happens only when the bytes
-change, so a path watch can run this after every collector without looping.
+the packaged Grok stats and replaces the plan and limit rows (including the
+Grok Bot Weekly breakdown), removes any legacy hyphenated grok-bot.json from
+the older custom plugin (native omarchy.agents has no grok-bot.svg asset), and
+hides a packaged grokbot.json that would show a second allowance. A write
+happens only when the bytes change, so a path watch can run this after every
+collector without looping.
 """
 
 from __future__ import annotations
@@ -138,10 +140,25 @@ def main() -> int:
     shared = str(bot_limits.get("usageStatusText") or "") == bot.SHARED_STATUS or (
         bool(bot_limits.get("limits")) and str((bot_limits["limits"][0] or {}).get("title") or "") == "Shared Weekly"
     )
-    if shared or bot_limits.get("limits") or bot_limits.get("usageStatusText"):
+    bot_path = USAGE / "grok-bot.json"
+    if shared:
+        # On a unified seat Grok Bot's weekly meter lives inside grok.json;
+        # drop any legacy hyphenated grok-bot.json so native omarchy.agents
+        # does not render a duplicate row or look for a missing grok-bot.svg.
+        try:
+            bot_path.unlink()
+        except FileNotFoundError:
+            pass
+        packaged = USAGE / "grokbot.json"
+        current = read_json(packaged)
+        if current and (current.get("ready") or current.get("limits") or current.get("tierLabel")):
+            hidden = hide_separate_bot(current)
+            if not same_record(current, hidden):
+                write_json(packaged, hidden)
+    elif bot_limits.get("limits") or bot_limits.get("usageStatusText"):
         record = {
             "schemaVersion": 1,
-            "id": bot.AGENT_ID,
+            "id": "grokbot",
             "name": bot.AGENT_NAME,
             "ready": len(bot_limits.get("limits") or []) > 0,
             "hasLocalStats": False,
@@ -153,19 +170,11 @@ def main() -> int:
         }
         if bot_limits.get("limitsAsOf") and record["usageStatusText"] and record["limits"]:
             record["limitsAsOf"] = bot_limits["limitsAsOf"]
-        bot_path = USAGE / "grok-bot.json"
-        current_bot = read_json(bot_path)
+        packaged = USAGE / "grokbot.json"
+        current_bot = read_json(packaged)
         if not same_record(current_bot, record):
             record["updatedAt"] = dt.datetime.now(dt.timezone.utc).isoformat()
-            write_json(bot_path, record)
-
-    if shared:
-        packaged = USAGE / "grokbot.json"
-        current = read_json(packaged)
-        if current and (current.get("ready") or current.get("limits") or current.get("tierLabel")):
-            hidden = hide_separate_bot(current)
-            if not same_record(current, hidden):
-                write_json(packaged, hidden)
+            write_json(packaged, record)
     return 0
 
 
