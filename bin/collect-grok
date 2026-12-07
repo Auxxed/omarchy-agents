@@ -21,6 +21,7 @@ import datetime as dt
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import stat
@@ -122,9 +123,11 @@ def recent_date_strings() -> list[str]:
 
 
 def number(value: Any) -> int:
+    if isinstance(value, bool):
+        return 0
     try:
         n = float(value or 0)
-        return round(n) if n == n else 0
+        return round(n) if math.isfinite(n) and n > 0 else 0
     except Exception:
         return 0
 
@@ -227,28 +230,49 @@ def read_bounded_json(path: Path, max_bytes: int) -> dict[str, Any] | None:
 def bounded_lines(fd: int, max_line: int):
     """Lines of the open file, each at most max_line bytes; longer lines are
     skipped whole without ever being held in memory."""
-    buf = b""
+    parts: list[bytes] = []
+    part_len = 0
     skipping = False
     while True:
         chunk = os.read(fd, 65536)
         if not chunk:
-            if buf and not skipping:
-                yield buf
+            if not skipping and parts:
+                yield b"".join(parts)
             return
-        buf += chunk
-        while True:
-            nl = buf.find(b"\n")
-            if nl < 0:
-                if len(buf) > max_line:
-                    buf = b""
+        if b"\n" not in chunk:
+            if not skipping:
+                part_len += len(chunk)
+                if part_len > max_line:
+                    parts.clear()
+                    part_len = 0
                     skipping = True
-                break
-            line, buf = buf[:nl], buf[nl + 1:]
-            if skipping:
-                skipping = False
-                continue
+                else:
+                    parts.append(chunk)
+            continue
+        segs = chunk.split(b"\n")
+        first = segs[0]
+        if skipping:
+            skipping = False
+        elif parts:
+            if part_len + len(first) <= max_line:
+                parts.append(first)
+                yield b"".join(parts)
+            parts.clear()
+            part_len = 0
+        elif len(first) <= max_line:
+            yield first
+        last_idx = len(segs) - 1
+        for i in range(1, last_idx):
+            line = segs[i]
             if len(line) <= max_line:
                 yield line
+        tail = segs[last_idx]
+        if tail:
+            if len(tail) > max_line:
+                skipping = True
+            else:
+                parts.append(tail)
+                part_len = len(tail)
 
 
 def session_kind(session_dir: Path) -> str:

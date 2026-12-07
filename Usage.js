@@ -29,13 +29,19 @@ function safeId(value) {
   return s
 }
 
+function strictNumber(value) {
+  if (value === null || value === undefined || typeof value === "boolean") return NaN
+  if (typeof value === "string" && value.replace(/^\s+|\s+$/g, "") === "") return NaN
+  return Number(value)
+}
+
 function numberValue(value) {
-  var n = Number(value || 0)
+  var n = strictNumber(value)
   return isFinite(n) ? Math.round(n) : 0
 }
 
 function moneyValue(value) {
-  var n = Number(value)
+  var n = strictNumber(value)
   return isFinite(n) && n >= 0 ? n : 0
 }
 
@@ -45,13 +51,13 @@ function moneyValue(value) {
 // per-account.
 function balanceValue(raw) {
   if (!raw || typeof raw !== "object") return null
-  var remaining = Number(raw.remaining)
-  var funded = Number(raw.funded)
+  var remaining = strictNumber(raw.remaining)
+  var funded = strictNumber(raw.funded)
   if (!isFinite(remaining) || remaining < 0) return null
   return {
     remaining: remaining,
     funded: isFinite(funded) && funded > 0 ? funded : 0,
-    spent: Math.max(0, Number(raw.spent) || 0),
+    spent: moneyValue(raw.spent),
     currency: String(raw.currency || "USD"),
     estimated: raw.estimated === true
   }
@@ -143,11 +149,12 @@ function providerHasData(p) {
 // ---------------------------------------------------------------- format
 
 function formatTokenCount(n) {
-  if (n === undefined || n === null) return "0"
-  if (n >= 1e9) return (n / 1e9).toFixed(1) + "B"
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + "M"
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + "K"
-  return String(n)
+  var v = strictNumber(n)
+  if (!isFinite(v) || v < 0) return "0"
+  if (v >= 1e9) return (v / 1e9).toFixed(1) + "B"
+  if (v >= 1e6) return (v / 1e6).toFixed(1) + "M"
+  if (v >= 1e3) return (v / 1e3).toFixed(1) + "K"
+  return String(v)
 }
 
 function modelWordCase(word) {
@@ -297,8 +304,8 @@ function limitWindows(p) {
   var list = p.limits || []
   for (var i = 0; i < list.length; i++) {
     var entry = list[i] || {}
-    var percent = Number(entry.percent)
-    if (percent >= 0) out.push(limitWindow(entry.label, percent, entry.resetsAt, entry.title))
+    var percent = strictNumber(entry.percent)
+    if (isFinite(percent) && percent >= 0) out.push(limitWindow(entry.label, percent, entry.resetsAt, entry.title))
   }
   return out
 }
@@ -334,7 +341,9 @@ function limitsAge(p, nowMs) {
   if (!p || String(p.limitsAsOf || "") === "") return ""
   var at = Date.parse(p.limitsAsOf)
   if (!isFinite(at)) return ""
-  return formatDuration(nowMs - at) + " ago"
+  var ago = nowMs - at
+  if (ago < 60000) return "now"
+  return formatDuration(ago) + " ago"
 }
 
 // Where usage stands against an even burn across the window. expected is
@@ -399,7 +408,7 @@ function barTooltip(providers) {
 // start, a new agent) only sets the baseline, so a restart never repeats
 // an alert. Returns the next state and the alerts to send.
 function limitCrossings(state, providers, threshold) {
-  var next = {}
+  var next = Object.create(null)
   var alerts = []
   var line = Number(threshold) / 100
   if (!(line > 0) || line > 1) return { state: next, alerts: alerts }
