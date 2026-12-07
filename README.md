@@ -1,5 +1,37 @@
 # Agent Gauge
 
+**Track AI coding agent quotas, burn-rate pace projections, and active sessions across Claude, Codex, Grok, Grok Bot, Hermes, and Fireworks — in any Linux terminal, Waybar, or the Omarchy bar.**
+
+Website: **https://auxxed.github.io/omarchy-agents/**
+
+### Key Use Cases
+- **Multi-Agent Quota Dashboard** — Watch rolling rate limits and remaining credit balances across every AI coding CLI you use without opening multiple browser tabs.
+- **Burn-Rate Pace Projections** — Each limit meter marks even-pace usage and estimates whether you'll finish with headroom ("~40% left at reset") or run dry early ("Runs out in 1d 9h at this pace").
+- **Universal Linux CLI & Waybar Support** — Run `bin/agents-cli` (`--refresh`, `--json`, `--waybar`) on **any Linux desktop** (Arch, Ubuntu, Fedora, Hyprland, Sway, tmux) with zero third-party Python packages.
+- **Hermes Control Center** — Resume your last six desktop or CLI sessions, check gateway/worker/cron status, and trigger `hermes pause` in one click.
+
+### Standalone Linux / Waybar Quick Start
+
+```bash
+git clone https://github.com/Auxxed/omarchy-agents.git
+cd omarchy-agents
+./bin/agents-cli --refresh    # collect & print summary table
+./bin/agents-cli --waybar     # Waybar JSON {text, tooltip, class}
+./bin/agents-cli --json       # machine-readable sanitized JSON
+```
+
+Waybar snippet:
+
+```jsonc
+"custom/agents": {
+  "exec": "/path/to/omarchy-agents/bin/agents-cli --waybar",
+  "return-type": "json",
+  "interval": 300
+}
+```
+
+---
+
 A bar widget for Omarchy Quattro that shows usage and limits for the coding
 agents on this machine, and can launch the one you have selected.
 

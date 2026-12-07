@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Gauge — AI Coding Quota &amp; Pace Monitor for Linux</title>
+<meta name="description" content="Track Claude, Codex, Grok, Grok Bot, Hermes, and Fireworks coding agent limits, burn-rate pace projections, and sessions from your Linux terminal, Waybar, or Omarchy bar.">
+<style>
+  :root {
+    --bg: #0b0d12;
+    --surface: #131722;
+    --surface-2: #1a2030;
+    --border: rgba(255,255,255,.09);
+    --text: #eef2fa;
+    --muted: #94a0b8;
+    --emerald: #34d399;
+    --indigo: #818cf8;
+    --amber: #fbbf24;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    background:
+      radial-gradient(950px 500px at 78% -10%, rgba(129,140,248,.16), transparent 60%),
+      radial-gradient(800px 460px at 14% 12%, rgba(52,211,153,.13), transparent 60%),
+      var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  a { color: var(--emerald); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; border-bottom: 1px solid var(--border); }
+  .brand { font-weight: 800; font-size: 1.06rem; letter-spacing: -0.02em; color: var(--text); display: flex; align-items: center; gap: 10px; }
+  .spark { width: 11px; height: 11px; border-radius: 3px; background: linear-gradient(135deg, var(--emerald), var(--indigo)); box-shadow: 0 0 12px rgba(52,211,153,.6); }
+  nav { display: flex; gap: 22px; align-items: center; font-size: 0.94rem; }
+  nav a { color: var(--muted); }
+  nav a:hover { color: var(--text); text-decoration: none; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border-radius: 10px; font-weight: 600; font-size: 0.94rem; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+  .btn:hover { border-color: rgba(52,211,153,.55); text-decoration: none; }
+  .btn.primary { background: linear-gradient(135deg, #10b981, #6366f1); border: none; color: #fff; }
+  .hero { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 44px; align-items: center; padding: 66px 0 48px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; background: rgba(52,211,153,.13); border: 1px solid rgba(52,211,153,.3); color: var(--emerald); font-size: 0.82rem; font-weight: 600; margin-bottom: 18px; }
+  h1 { font-size: clamp(2.1rem, 4.1vw, 3.25rem); line-height: 1.08; letter-spacing: -0.03em; margin: 0 0 18px; }
+  .lead { font-size: 1.08rem; color: var(--muted); margin: 0 0 26px; max-width: 56ch; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+  .preview-card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 14px; box-shadow: 0 26px 65px rgba(0,0,0,.6); text-align: center; }
+  .preview-card img { width: 100%; border-radius: 12px; display: block; }
+  .preview-card span { display: block; margin-top: 10px; font-size: 0.82rem; color: var(--muted); }
+  section { padding: 44px 0; }
+  h2 { font-size: 1.75rem; letter-spacing: -0.02em; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 26px; max-width: 66ch; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 18px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; }
+  .card h3 { margin: 0 0 8px; font-size: 1.05rem; }
+  .card p { margin: 0; color: var(--muted); font-size: 0.94rem; }
+  .tag { display: inline-block; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--emerald); margin-bottom: 8px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .tab { padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-weight: 600; cursor: pointer; }
+  .tab.active { background: rgba(52,211,153,.16); border-color: rgba(52,211,153,.5); color: var(--emerald); }
+  .pane { display: none; }
+  .pane.active { display: block; }
+  pre { background: #06070a; border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; overflow-x: auto; font-size: 0.88rem; position: relative; }
+  code { font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace; }
+  .copy-btn { position: absolute; top: 10px; right: 10px; font-size: 0.76rem; padding: 5px 10px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+  footer { border-top: 1px solid var(--border); padding: 30px 0 46px; color: var(--muted); font-size: 0.88rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  @media (max-width: 860px) { .hero { grid-template-columns: 1fr; padding-top: 38px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="#"><span class="spark"></span>Agent Gauge</a>
+    <nav>
+      <a href="#use-cases">Use Cases</a>
+      <a href="#install">Install</a>
+      <a class="btn" href="https://github.com/Auxxed/omarchy-agents">GitHub</a>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <div>
+      <div class="pill">CLI · Waybar · Omarchy · Zero Dependencies</div>
+      <h1>See every AI coding agent's quota and burn pace in one place.</h1>
+      <p class="lead">
+        Stop guessing when Claude, Codex, Grok, Grok Bot, Hermes, or Fireworks will hit a rate limit. Agent Gauge reads your local agent usage securely, projects when each window will run out at your current burn pace, and outputs clean JSON for terminals, Waybar, or Omarchy's top bar.
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="#install">Get Started</a>
+        <a class="btn" href="https://github.com/Auxxed/omarchy-agents">View on GitHub</a>
+      </div>
+    </div>
+    <div class="preview-card">
+      <img src="assets/preview.png" alt="Agent Gauge panel showing multi-agent usage limits and pace marks">
+      <span>Multi-agent quota meters, pace projections, and Hermes session control center.</span>
+    </div>
+  </section>
+
+  <section id="use-cases">
+    <h2>Why Developers Use Agent Gauge</h2>
+    <div class="grid">
+      <div class="card">
+        <div class="tag">Multi-Provider</div>
+        <h3>6 Agents, One Unified View</h3>
+        <p>Track Claude, Codex, Grok, Grok Bot, Hermes, and Fireworks balances and rolling windows without opening five different web dashboards.</p>
+      </div>
+      <div class="card">
+        <div class="tag">Burn-Rate Math</div>
+        <h3>Pace Marks &amp; Exhaustion ETA</h3>
+        <p>Every rolling limit compares actual usage against elapsed window time so you see "~40% left at reset" or "Runs out in 1d 9h at this pace" before getting throttled.</p>
+      </div>
+      <div class="card">
+        <div class="tag">Universal Linux</div>
+        <h3>Standalone CLI &amp; Waybar JSON</h3>
+        <p>Use <code>bin/agents-cli --waybar</code> on Hyprland, Sway, Polybar, tmux, or any Linux desktop — pure Python stdlib with zero third-party packages.</p>
+      </div>
+      <div class="card">
+        <div class="tag">Hermes Control</div>
+        <h3>Resume Sessions &amp; Emergency Pause</h3>
+        <p>Jump back into your last six Hermes desktop or CLI sessions, inspect cron &amp; delegated workers, or hit <code>hermes pause</code> in one click.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <h2>Install</h2>
+    <div class="tabs">
+      <button class="tab active" onclick="showTab(this,'cli')">Any Linux (CLI + Waybar)</button>
+      <button class="tab" onclick="showTab(this,'waybar')">Waybar Module</button>
+      <button class="tab" onclick="showTab(this,'omarchy')">Omarchy Bar Plugin</button>
+    </div>
+    <div id="cli" class="pane active">
+      <pre><button class="copy-btn" onclick="copyCode(this)">Copy</button><code>git clone https://github.com/Auxxed/omarchy-agents.git
+cd omarchy-agents
+./bin/agents-cli --refresh          # refresh &amp; print summary table
+./bin/agents-cli --json             # full sanitized JSON for scripts
+./bin/agents-cli --waybar           # Waybar JSON {text, tooltip, class}</code></pre>
+    </div>
+    <div id="waybar" class="pane">
+      <pre><button class="copy-btn" onclick="copyCode(this)">Copy</button><code>"custom/agents": {
+  "exec": "/path/to/omarchy-agents/bin/agents-cli --waybar",
+  "return-type": "json",
+  "interval": 300,
+  "on-click": "/path/to/omarchy-agents/bin/agents-cli --refresh --waybar"
+}</code></pre>
+    </div>
+    <div id="omarchy" class="pane">
+      <pre><button class="copy-btn" onclick="copyCode(this)">Copy</button><code>omarchy plugin add https://github.com/Auxxed/omarchy-agents.git --enable</code></pre>
+    </div>
+  </section>
+
+  <footer>
+    <span>Agent Gauge — MIT License</span>
+    <span><a href="https://github.com/Auxxed/omarchy-agents">github.com/Auxxed/omarchy-agents</a></span>
+  </footer>
+</div>
+<script>
+function showTab(btn, id) {
+  document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.pane').forEach(p => p.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById(id).classList.add('active');
+}
+function copyCode(btn) {
+  const txt = btn.nextElementSibling.textContent;
+  navigator.clipboard.writeText(txt).then(() => {
+    btn.textContent = 'Copied!';
+    setTimeout(() => btn.textContent = 'Copy', 1500);
+  });
+}
+</script>
+</body>
+</html>
