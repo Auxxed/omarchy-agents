@@ -1,5 +1,7 @@
 # Agent Gauge
 
+![Agent Gauge panel with Claude Code limits, a pace mark, and tokens by day](preview.png)
+
 **Track AI coding agent quotas, burn-rate pace projections, and active sessions across Claude, Codex, Grok, Grok Bot, Hermes, and Fireworks — in any Linux terminal, Waybar, or the Omarchy bar.**
 
 Website: **https://auxxed.github.io/omarchy-agents/**
